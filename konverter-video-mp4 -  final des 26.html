@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Konverter Video ke MP4 (H.264)</title>
+<style>
+:root{--bg:#eef2f3;--card:#fff;--tx:#10201f;--mu:#5d706e;--ac:#0e7c7b;--ac2:#0a5c5b;--bd:#cbd8d6;--ok:#15803d;--er:#b42318;--tr:#dbe6e4}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1514;--card:#142120;--tx:#e6f0ee;--mu:#8fa8a5;--ac:#2fb5b3;--ac2:#52d0ce;--bd:#274240;--ok:#4ade80;--er:#f87171;--tr:#1d3331}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.55 "Segoe UI",system-ui,-apple-system,sans-serif}
+main{max-width:720px;margin:0 auto;padding:40px 20px 64px}
+h1{font-size:1.9rem;line-height:1.2;margin:0 0 6px;letter-spacing:-.01em}
+.sub{color:var(--mu);margin:0 0 28px}
+#drop{display:block;border:2px dashed var(--bd);border-radius:10px;padding:44px 20px;text-align:center;cursor:pointer;background:var(--card);transition:border-color .15s,background .15s}
+#drop:hover,#drop:focus-visible,#drop.on{border-color:var(--ac);background:var(--tr);outline:none}
+#drop b{display:block;font-size:1.1rem;margin-bottom:4px}
+#drop span{color:var(--mu);font-size:.92rem}
+.opt{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:18px 0 6px}
+.opt label{font-weight:600}
+select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:7px 10px;max-width:100%}
+select:focus-visible,button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.hint{color:var(--mu);font-size:.88rem;margin:0 0 22px}
+.item{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px 16px;margin-bottom:12px}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:center}
+.nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st{color:var(--mu);font-size:.88rem;margin-top:2px}
+.st.ok{color:var(--ok)}.st.er{color:var(--er)}
+.bar{height:14px;margin:10px 0 2px;border-radius:3px;background:var(--tr);overflow:hidden;position:relative}
+.bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .2s}
+.bar::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 9px,var(--card) 9px 12px);opacity:.55}
+button,.dl{font:inherit;font-weight:600;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;background:var(--ac);color:#fff;text-decoration:none;white-space:nowrap}
+button:hover,.dl:hover{background:var(--ac2)}
+button.ghost{background:transparent;color:var(--mu);border:1px solid var(--bd)}
+button.ghost:hover{color:var(--tx);background:var(--tr)}
+#warn{display:none;background:var(--card);border:1px solid var(--er);color:var(--er);border-radius:8px;padding:12px 16px;margin-bottom:18px}
+footer{margin-top:30px;color:var(--mu);font-size:.86rem}
+footer p{margin:6px 0}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Konverter video ke MP4 (H.264)</h1>
+  <p class="sub">Mendukung AVI, MOV, MKV, MPG, FLV, WMV, dan format lain. Semua proses berjalan di browser Anda, tidak ada file yang dikirim ke server.</p>
+
+  <div id="warn" role="alert"></div>
+
+  <label id="drop" tabindex="0" role="button">
+    <b>Pilih atau seret video ke sini</b>
+    <span>Bisa lebih dari satu file. Hasil diunduh sebagai .mp4</span>
+  </label>
+  <input id="pick" type="file" accept="video/*,.avi,.mkv,.mov,.flv,.wmv,.mpg,.mpeg,.3gp,.m4v,.mts,.m2ts,.vob" multiple hidden>
+
+  <div class="opt">
+    <label for="q">Kualitas</label>
+    <select id="q">
+      <option value="hi">Sangat tinggi, bisa diputar di hampir semua perangkat</option>
+      <option value="ll">Tanpa kehilangan (CRF 0), tidak semua perangkat bisa memutar</option>
+    </select>
+  </div>
+  <p class="hint">Jika video sumber sudah H.264, videonya disalin apa adanya tanpa encode ulang. Audio non-AAC diubah ke AAC 256 kbps.</p>
+
+  <div id="list"></div>
+
+  <footer>
+    <p>Mesin konversi (FFmpeg, ±32 MB) diunduh dari internet saat konversi pertama, lalu biasanya tersimpan di cache browser.</p>
+    <p>Encode di dalam browser jauh lebih lambat daripada aplikasi desktop, dan hasilnya ditampung di memori (batas praktis sekitar 2 GB per file).</p>
+  </footer>
+</main>
+
+<script>
+/* Kode yang berjalan di Web Worker (dikirim sebagai Blob, bukan dijalankan di halaman). */
+function workerMain() {
+  let core = null, logs = [];
+  const post = (m, t) => self.postMessage(m, t || []);
+  self.onmessage = async e => {
+    const d = e.data;
+    try {
+      if (d.cmd === 'load') {
+        importScripts(d.coreURL);
+        core = await createFFmpegCore({ locateFile: p => p.endsWith('.wasm') ? d.wasmURL : p });
+        core.setLogger(l => { const m = typeof l === 'string' ? l : l.message; logs.push(m); if (logs.length > 400) logs.shift(); post({ t: 'log', m }); });
+        if (core.setProgress) core.setProgress(p => post({ t: 'prog', p: p.progress }));
+        post({ t: 'loaded' });
+        return;
+      }
+      const FS = core.FS, f = d.file;
+      try { FS.mkdir('/in'); } catch (_) {}
+      let src, mounted = false;
+      try { FS.mount(FS.filesystems.WORKERFS, { files: [f] }, '/in'); src = '/in/' + f.name; mounted = true; }
+      catch (_) { src = '/input.bin'; FS.writeFile(src, new Uint8Array(await f.arrayBuffer())); }
+      try {
+        logs = [];
+        try { core.setTimeout(-1); core.exec('-i', src); } catch (_) {}
+        core.reset();
+        const txt = logs.join('\n');
+        const dm = txt.match(/Duration:\s*(\d+):(\d+):([\d.]+)/);
+        const vc = (txt.match(/Video:\s*([a-z0-9_]+)/i) || [])[1] || null;
+        const ac = (txt.match(/Audio:\s*([a-z0-9_]+)/i) || [])[1] || null;
+        post({ t: 'info', dur: dm ? +dm[1] * 3600 + +dm[2] * 60 + +dm[3] : 0, vc, ac });
+        if (!vc) throw new Error('Trek video tidak ditemukan di file ini.');
+        const v = vc === 'h264' ? ['-c:v', 'copy']
+          : d.q === 'll' ? ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '0']
+          : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-profile:v', 'high', '-pix_fmt', 'yuv420p'];
+        const a = !ac ? ['-an'] : ac === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '256k'];
+        logs = [];
+        core.setTimeout(-1);
+        core.exec('-i', src, '-map', '0:v:0', '-map', '0:a:0?', ...v, ...a, '-movflags', '+faststart', '-y', '/out.mp4');
+        const ret = core.ret; core.reset();
+        if (ret !== 0) throw new Error('FFmpeg gagal (kode ' + ret + '). ' + logs.slice(-3).join(' '));
+        const data = FS.readFile('/out.mp4');
+        FS.unlink('/out.mp4');
+        post({ t: 'done', buf: data.buffer, copyV: vc === 'h264' }, [data.buffer]);
+      } finally {
+        if (mounted) { try { FS.unmount('/in'); } catch (_) {} } else { try { FS.unlink(src); } catch (_) {} }
+      }
+    } catch (err) { post({ t: 'error', m: String(err && err.message || err) }); }
+  };
+}
+
+const $ = s => document.querySelector(s);
+const drop = $('#drop'), pick = $('#pick'), list = $('#list'), qsel = $('#q'), warn = $('#warn');
+const CORE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.6/dist/umd/';
+const queue = []; let busy = false, worker = null, urls = null, rejectCur = null;
+const size = b => b > 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : (b / 1048576).toFixed(1) + ' MB';
+
+async function getUrls() {
+  if (urls) return urls;
+  const get = async (f, type) => {
+    const r = await fetch(CORE + f);
+    if (!r.ok) throw new Error('Gagal mengunduh ' + f + '. Periksa koneksi internet.');
+    return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type }));
+  };
+  urls = { coreURL: await get('ffmpeg-core.js', 'text/javascript'), wasmURL: await get('ffmpeg-core.wasm', 'application/wasm') };
+  return urls;
+}
+async function ensureWorker() {
+  if (worker) return worker;
+  const u = await getUrls();
+  const w = new Worker(URL.createObjectURL(new Blob(['(' + workerMain + ')()'], { type: 'text/javascript' })));
+  await new Promise((ok, no) => {
+    w.onmessage = e => e.data.t === 'loaded' ? ok() : e.data.t === 'error' && no(new Error(e.data.m));
+    w.onerror = e => no(new Error(e.message || 'Worker gagal dimulai'));
+    w.postMessage({ cmd: 'load', ...u });
+  });
+  return worker = w;
+}
+
+drop.onclick = () => pick.click();
+drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick.click(); } };
+['dragenter', 'dragover'].forEach(n => drop.addEventListener(n, e => { e.preventDefault(); drop.classList.add('on'); }));
+['dragleave', 'drop'].forEach(n => drop.addEventListener(n, e => { e.preventDefault(); drop.classList.remove('on'); }));
+drop.addEventListener('drop', e => add(e.dataTransfer.files));
+pick.onchange = () => { add(pick.files); pick.value = ''; };
+
+function add(files) {
+  for (const file of files) {
+    const el = document.createElement('div');
+    el.className = 'item';
+    el.innerHTML = '<div class="row"><div class="nm"></div><div class="act"></div></div><div class="bar"><i></i></div><div class="st">Menunggu antrean</div>';
+    el.querySelector('.nm').textContent = file.name + ' (' + size(file.size) + ')';
+    list.prepend(el);
+    queue.push({ file, el, q: qsel.value });
+  }
+  run();
+}
+async function run() {
+  if (busy) return; busy = true;
+  while (queue.length) { const j = queue.shift(); await convert(j.file, j.el, j.q); }
+  busy = false;
+}
+
+async function convert(file, el, q) {
+  const st = el.querySelector('.st'), bar = el.querySelector('.bar i'), act = el.querySelector('.act');
+  const set = (t, c = '') => { st.textContent = t; st.className = 'st ' + c; };
+  const prog = p => { p = Math.max(0, Math.min(1, p)); bar.style.width = (p * 100).toFixed(1) + '%'; set('Mengonversi… ' + (p * 100).toFixed(0) + '%'); };
+  let canceled = false;
+  const cancel = document.createElement('button');
+  cancel.className = 'ghost'; cancel.textContent = 'Batalkan';
+  cancel.onclick = () => { canceled = true; if (worker) { worker.terminate(); worker = null; } rejectCur && rejectCur(new Error('x')); };
+  act.replaceChildren(cancel);
+  try {
+    set(urls ? 'Menyiapkan mesin…' : 'Mengunduh mesin konversi (±32 MB, sekali saja)…');
+    const w = await ensureWorker();
+    set('Membaca file…');
+    let dur = 0;
+    const res = await new Promise((ok, no) => {
+      rejectCur = no;
+      w.onmessage = e => {
+        const d = e.data;
+        if (d.t === 'info') dur = d.dur;
+        else if (d.t === 'prog' && d.p > 0 && d.p <= 1) prog(d.p);
+        else if (d.t === 'log') { const m = d.m.match(/time=(\d+):(\d+):([\d.]+)/); if (m && dur) prog((+m[1] * 3600 + +m[2] * 60 + +m[3]) / dur); }
+        else if (d.t === 'done') ok(d);
+        else if (d.t === 'error') no(new Error(d.m));
+      };
+      w.onerror = e => no(new Error(e.message || 'Proses berhenti tiba-tiba. Kemungkinan memori habis.'));
+      w.postMessage({ cmd: 'run', file, q });
+    });
+    bar.style.width = '100%';
+    const url = URL.createObjectURL(new Blob([res.buf], { type: 'video/mp4' }));
+    const a = document.createElement('a');
+    a.className = 'dl'; a.href = url;
+    a.download = file.name.replace(/\.[^.]+$/, '') + (/\.mp4$/i.test(file.name) ? '_h264' : '') + '.mp4';
+    a.textContent = 'Unduh MP4';
+    act.replaceChildren(a);
+    set('Selesai: ' + size(res.buf.byteLength) + '. Video ' + (res.copyV ? 'disalin tanpa encode ulang.' : 'di-encode ulang ke H.264.'), 'ok');
+  } catch (e) {
+    bar.style.width = '0'; act.replaceChildren();
+    if (canceled) set('Dibatalkan.');
+    else { set('Gagal: ' + (e && e.message || e), 'er'); if (worker) { worker.terminate(); worker = null; } }
+  }
+  rejectCur = null;
+}
+</script>
+</body>
+</html>
